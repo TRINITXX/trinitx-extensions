@@ -21,6 +21,7 @@ const DEFAULT_MODULES = {
   xHideByCountry: false,
   flagEmoji: true,
   areaScreenshot: true,
+  xOpenInClaude: true,
 };
 
 function showStatus(msg) {

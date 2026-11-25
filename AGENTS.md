@@ -8,7 +8,7 @@ A **single Chrome MV3 extension** ("TRINITX Extensions perso") made of several *
 
 ## Commands
 
-- **No build, no install, no tests, no lint/format tooling** — there is no `package.json`. One exception: `native-host/install.ps1` compiles `pip-window.exe` (C# compiler shipped with Windows) and registers it as the Chrome native messaging host `com.trinitx.pip_window` (HKCU, no admin). The PiP pin button needs it to grow the window past Chrome's 25 % scripted cap; without it, it falls back to `chrome.windows`.
+- **No build, no install, no tests, no lint/format tooling** — there is no `package.json`. One exception: `native-host/install.ps1` compiles (Windows' own C# compiler) and registers (HKCU) two native messaging hosts: `pip-window.exe`, the PiP pin button's way past Chrome's 25 % scripted cap (fallback `chrome.windows`), and `arkadia-chat.exe`, which opens the Arkadia chat of `x-open-in-claude` (`arkadia.exe --chat-add`).
 - The only script: `node generate-icons.js` — regenerates `icons/icon{16,48,128}.png` (dependency-free, uses only `fs`/`zlib`). Run only when the icon needs to change.
 - **Load / reload the extension**: `chrome://extensions` → enable Developer mode → "Load unpacked" → select the repo root. After editing `background.js`/`manifest.json`, click the reload icon on the extension card.
 - **Debug**: open the Service Worker console from the extension card; logs are prefixed `[TRINITX]` (background) or `[ModuleName]` (content scripts).

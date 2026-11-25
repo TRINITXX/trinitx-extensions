@@ -9,6 +9,7 @@ extension, avec un popup pour activer/désactiver chacun.
 | **X — Tri par likes**            | x.com, twitter.com | Trie les réponses par nombre de likes                                                                                                        |
 | **X — Auto-scroll**              | x.com              | Reprend ta position de lecture sur le fil                                                                                                    |
 | **X — Block en 1 clic**          | x.com              | Icône discrète sur chaque tweet pour bloquer l'auteur en un clic (avec annulation)                                                           |
+| **X · Ouvrir dans Claude**       | x.com              | Bouton Claude à gauche de Grok sur chaque tweet : ouvre en arrière-plan un chat Arkadia (projet Claude Desktop) qui reçoit le tweet, le tweet cité, les tweets parents, le fil de l'auteur et les 20 premières réponses, regarde les images, transcrit les vidéos sur le PC, lit les liens et dit si l'info sert un de nos projets. Demande `native-host\install.ps1` et un Arkadia qui connaît `--chat-add` |
 | **X — Masquer la sélection**     | x.com              | Clic droit sur une sélection → « Masquer sur X » : ajoute le texte aux mots masqués (de tout le monde, sans limite) via une fenêtre invisible |
 | **X — Masquer les partenariats** | x.com              | Cache les tweets marqués « Partenariat rémunéré » (contenus sponsorisés) et la suite du thread quand l'auteur enchaîne des réponses          |
 | **X — Masquer par pays**         | x.com              | Masque les tweets des comptes basés dans les pays de ta liste (provenance « About this account » de X) ; liste par défaut : Afrique, Inde, Pakistan ; pastille en haut à droite pour couper/remettre le filtre à la volée |
@@ -66,6 +67,7 @@ trinitx-extensions/
     ├── x-auto-sort/main.js        # monde MAIN, intercepte fetch/XHR
     ├── x-auto-scroll/content.js   # monde ISOLATED, scroll position
     ├── x-quick-block/content.js   # monde ISOLATED, block 1 clic (API interne X)
+    ├── x-open-in-claude/content.js  # monde ISOLATED, bouton Claude (TweetDetail, API interne X) -> native-host/arkadia-chat.exe
     ├── x-mute-selection/content.js  # monde ISOLATED, pilote le formulaire natif des mots masqués
     ├── x-hide-sponsored/content.js  # monde ISOLATED, masque les partenariats rémunérés
     ├── x-hide-by-country/           # monde ISOLATED, masque les tweets par pays d'origine
