@@ -380,7 +380,7 @@
   // Place de l'epingle : clic = la fenetre y retourne (position et taille),
   // clic droit = retenir la place actuelle. Grandir reste plafonne par Chrome
   // a 25 % de la surface de l'ecran ; la place par defaut est en dessous.
-  // Places par site (arrivee sur un site) : background.js, message doc-pip-place.
+  // Places par site (arrivee sur un site, ouverture) : background.js, message doc-pip-place.
   async function goToSavedPlace(s) {
     const { [LAYOUT_KEY]: saved } = await chrome.storage.local.get(LAYOUT_KEY);
     if (state !== s) return;
@@ -598,7 +598,8 @@
 
   // Messages de background.js :
   // - son de l'onglet coupe ou remis ailleurs (raccourci, audio solo) : l'icone suit ;
-  // - arrivee sur un site qui a sa place : la fenetre y va, et le chat
+  // - arrivee sur un site qui a sa place, ou ouverture de la fenetre quand
+  //   ce site est affiche : la fenetre y va, et le chat
   //   reprend l'etat retenu avec elle (comme un clic sur le bouton Chat) ;
   // - popup qui retient la place pour un site : la place actuelle et le chat.
   // Video sans chaine ni rediffusion (bouton Chat cache) : le chat n'existe
@@ -666,7 +667,11 @@
     const video = e.target instanceof HTMLVideoElement ? e.target : pickVideo();
     open(video)
       .then((r) => {
-        if (r.status === "opened") return;
+        if (r.status === "opened") {
+          // background.js : la fenetre prend la place du site de cette page.
+          chrome.runtime.sendMessage({ type: "doc-pip-opened" }).catch(() => {});
+          return;
+        }
         console.warn("[DocPiP] fenetre maison non ouverte:", r.status);
         nativeFallback(video);
       })

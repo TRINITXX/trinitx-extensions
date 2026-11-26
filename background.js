@@ -694,11 +694,11 @@ async function replaceNativePip(tabId) {
   if (!mods.pip || !(await isMasterEnabled()) || pipBusy) return;
   pipBusy = true;
   try {
+    const front = await chromeFrontWindow();
     if (!(await injectDocPip(tabId))) return;
     const res = await openPipViaDebugger(tabId, true);
-    if (res.status !== "opened") {
-      console.warn(TAG, "PiP natif non remplace:", res.status, res.error || "");
-    }
+    if (res.status === "opened") placeDocPipAfterOpen(front);
+    else console.warn(TAG, "PiP natif non remplace:", res.status, res.error || "");
   } finally {
     pipBusy = false;
   }
@@ -771,10 +771,12 @@ async function handleTogglePip() {
       flashBadge("off", "#666666");
       return;
     }
+    const front = await chromeFrontWindow();
     const withDocPip = await injectDocPip(target.tabId);
     const res = await openPipViaDebugger(target.tabId, withDocPip);
     if (res.status === "opened") {
       flashBadge("PiP", "#33aa33");
+      placeDocPipAfterOpen(front);
     } else {
       console.warn(TAG, "ouverture PiP echouee:", res.status, res.error || "");
       flashBadge("!", "#cc3333");
@@ -1288,8 +1290,9 @@ function isTwitchUrl(url) {
 // Depuis le popup, Alexis retient la place (position et taille) de la fenetre
 // PiP pour le site de l'onglet actif ; en arrivant sur ce site, la fenetre y
 // va (x.com seul le 01/11/2026, tous les sites le 04/11). Seulement a
-// l'ARRIVEE : changement d'onglet, ou onglet actif qui passe d'un autre site
-// a celui-ci. Jamais au retour du focus ni a une navigation dans le site : un
+// l'ARRIVEE (changement d'onglet, ou onglet actif qui passe d'un autre site
+// a celui-ci) et a l'ouverture de la fenetre (placeDocPipAfterOpen). Jamais
+// au retour du focus ni a une navigation dans le site : un
 // clic dans la fenetre PiP rend le focus a l'onglet, et une fenetre deplacee
 // a la main ne doit pas sauter a chaque page. Site sans place : rien ne bouge.
 // { "facebook.com": { left, top, width, height, chat } } ; chat : bouton Chat
@@ -1369,16 +1372,67 @@ async function getDocPipLayout() {
   return layout;
 }
 
+// Placements envoyes, pour placeDocPipAfterOpen.
+let pipPlaceCount = 0;
+
 async function placeDocPipForSite(site) {
   if (!site || !(await pipModuleOn())) return;
   const layout = (await getPipSiteLayouts())[site];
   if (!validPipLayout(layout)) return;
   const msg = { type: "doc-pip-place", bounds: layout };
   if (typeof layout.chat === "boolean") msg.chat = layout.chat;
+  pipPlaceCount++;
   for (const t of await twitchTabs()) {
     chrome.tabs.sendMessage(t.id, msg).catch(() => {});
   }
 }
+
+// A l'OUVERTURE aussi (raccourci, bouton de la page), la fenetre prend la
+// place du site affiche : sans ca, elle attendait le prochain changement
+// d'onglet (Alexis, 26/11/2026). La fenetre Chrome de devant est lue AVANT
+// d'ouvrir (ouverte, c'est la fenetre PiP qui a le focus), son onglet actif
+// APRES : un changement d'onglet pendant l'ouverture, que la fenetre pas
+// encore montee ignore, compte. null quand Chrome n'est pas devant : le
+// raccourci est global, et depuis Arkadia (son volet Chrome compris, un
+// autre profil) c'est Arkadia qui place la fenetre.
+async function chromeFrontWindow() {
+  try {
+    const win = await chrome.windows.getLastFocused({ windowTypes: ["normal"] });
+    // alwaysOnTop : la fenetre PiP elle-meme, listee "normal" par Chrome.
+    return win.focused && !win.alwaysOnTop ? win.id : null;
+  } catch {
+    return null;
+  }
+}
+
+// Delai avant de placer une fenetre PiP neuve : le programme Windows
+// convertit les unites par la place que la page lui donne, et une place pas
+// encore a jour juste apres l'ouverture decalerait la fenetre (prudence, pas
+// mesure). Une arrivee sur un site pendant ce delai a deja place la fenetre
+// pour l'onglet affiche : pas de second placement, que le programme Windows,
+// lance une fois par demande, appliquerait en double (relecture du 26/11).
+const PIP_OPEN_SETTLE_MS = 300;
+
+function placeDocPipAfterOpen(windowId) {
+  if (windowId == null) return;
+  const sent = pipPlaceCount;
+  setTimeout(() => {
+    if (pipPlaceCount !== sent) return;
+    chrome.tabs
+      .query({ active: true, windowId })
+      .then(([tab]) => tab && placeDocPipForSite(siteOf(tab.url)))
+      .catch((e) => console.warn(TAG, "place du site a l'ouverture:", e.message));
+  }, PIP_OPEN_SETTLE_MS);
+}
+
+// Fenetre ouverte par le bouton PiP de BTTV (doc-pip.js) : le clic prouve que
+// la fenetre Chrome de cette page Twitch est devant.
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (!msg || msg.type !== "doc-pip-opened") return;
+  const tab = sender.tab;
+  if (!tab || !isTwitchUrl(tab.url)) return;
+  placeDocPipAfterOpen(tab.windowId);
+});
 
 // Lectures-ecritures en file : deux evenements (ou deux clics du popup)
 // rapproches liraient le meme etat, et le second effacerait le premier.
