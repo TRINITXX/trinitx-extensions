@@ -18,7 +18,7 @@ extension, avec un popup pour activer/désactiver chacun.
 | **X — Mise en page figée**       | x.com, twitter.com | Un onglet X ouvert en arrière-plan est rendu au zoom 100 % puis zoomé à l'affichage sans que X ne remesure (barre de gauche restée « en grand », défilement horizontal) : l'onglet est rechargé pendant qu'il est encore en arrière-plan, donc rien ne se voit (sauf `x.com/home`, jamais touché) ; bouton « Réparer maintenant » dans le popup |
 | **X — Zoom bloqué à 110 %**      | x.com, twitter.com | Garde x.com au zoom 110 % : Ctrl + molette ne zoome plus, tout autre changement de zoom (Ctrl + / −, menu de Chrome) est aussitôt annulé |
 | **Twitch — VOD sub-only**        | twitch.tv          | Débloque la lecture des VOD réservées aux abonnés (intègre [TwitchNoSub](https://github.com/besuper/TwitchNoSub))                            |
-| **Twitch — Anti-pub (vaft)**     | twitch.tv          | Bloque les pubs des lives (variante _vaft_ de [TwitchAdSolutions](https://github.com/pixeltris/TwitchAdSolutions))                           |
+| **Twitch — Anti-pub (vaft)**     | twitch.tv          | Bloque les pubs des lives (variante _vaft_ de [TwitchAdSolutions](https://github.com/ryanbr/TwitchAdSolutions))                           |
 | **Twitch — Preview au survol**   | twitch.tv          | Preview vidéo en direct de la chaîne au survol d'un streamer dans les listes (sidebar, accueil, catégories, recherche) ; muette, flottante   |
 | **Twitch — Limiteur de volume**  | twitch.tv          | Plafonne les pics de volume (cris) sans toucher au son normal ; curseur de seuil en dB (0 = aucune limite), marche aussi en PiP              |
 | **Twitch — Audio solo**          | twitch.tv          | Un seul onglet Twitch audible à la fois : l'onglet actif prend le son, les autres sont mutés ; sur un onglet non-Twitch, le dernier onglet Twitch actif garde le son |
@@ -93,7 +93,7 @@ trinitx-extensions/
     │   ├── chrome/app.js          # MAIN, definit patch_url (CDN jsdelivr)
     │   ├── app.js                 # MAIN, surcharge window.Worker
     │   └── LICENSE                # Apache-2.0 (attribution)
-    ├── twitch-ads-vaft/main.js    # MAIN, anti-pub live (pixeltris/TwitchAdSolutions, vaft)
+    ├── twitch-ads-vaft/main.js    # MAIN, anti-pub live (ryanbr/TwitchAdSolutions, vaft)
     ├── twitch-preview/content.js  # ISOLATED, preview video live au survol (iframe player)
     ├── twitch-volume-limiter/content.js  # ISOLATED, limiteur de volume (Web Audio, anti-cri)
     └── youtube-no-translation/   # vendoré depuis YouG-o/... (AGPL-3.0)
@@ -218,11 +218,12 @@ quand `usher.ttvnw.net` refuse la VOD.
 
 ## Le module « Twitch — Anti-pub (vaft) »
 
-Intègre [**TwitchAdSolutions**](https://github.com/pixeltris/TwitchAdSolutions)
-de **pixeltris** (variante **vaft**, la plus récente et la plus complète :
-mitigation du buffering, gestion HEVC…) pour bloquer les pubs des **lives**
-Twitch. Vendoré tel quel (en-tête UserScript conservé pour la provenance et la
-version).
+Intègre [**TwitchAdSolutions**](https://github.com/ryanbr/TwitchAdSolutions)
+(variante **vaft**) pour bloquer les pubs des **lives** Twitch. Source : le fork
+maintenu de **ryanbr**. L'original de **pixeltris** est archivé depuis mars 2026
+et ne trouvait plus de flux sans pub (écran noir « stripping »). Vendoré tel quel
+(en-tête UserScript conservé pour la provenance et la version, licence MIT dans
+`LICENSE`).
 
 Fonctionnement : le script s'enregistre comme content script monde **MAIN** sur
 `twitch.tv` au `document_start` et surcharge `window.Worker` / `window.fetch`
@@ -236,8 +237,12 @@ pour réécrire la playlist `.m3u8` (segments de pub retirés, flux de secours).
   et réinsère le worker de TwitchNoSub dans la chaîne de prototypes. Les deux
   peuvent donc rester activés ensemble.
 - Projet **work in progress** côté amont ; Twitch faisant évoluer ses défenses,
-  l'efficacité peut varier. Mettre à jour = re-télécharger le `.user.js` amont
-  (`vaft.user.js`) et remplacer `modules/twitch-ads-vaft/main.js`.
+  l'efficacité peut varier. Mettre à jour = re-télécharger `vaft/vaft.user.js`
+  du fork ryanbr et remplacer `modules/twitch-ads-vaft/main.js`.
+- **Écran noir avec « Blocking midroll ads (stripping) »** : aucun flux de secours
+  sans pub trouvé, le script retire la pub sans rien à montrer jusqu'à la fin de
+  la coupure. Mettre à jour le script. Si ça persiste, l'amont conseille une
+  solution à proxy (TTV LOL PRO).
 
 ## Le module « Twitch — Limiteur de volume »
 

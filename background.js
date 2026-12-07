@@ -85,7 +85,7 @@ const CONTENT_MODULES = {
     world: "MAIN",
     runAt: "document_start",
   },
-  // Anti-pub Twitch (vaft, pixeltris/TwitchAdSolutions). Monde MAIN,
+  // Anti-pub Twitch (vaft, fork maintenu ryanbr/TwitchAdSolutions). Monde MAIN,
   // document_start : hooke window.Worker/fetch -> recharger l'onglet Twitch
   // apres activation. Coexiste avec twitchNoSub (reinsertion du worker).
   twitchAdsVaft: {
