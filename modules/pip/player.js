@@ -5,7 +5,8 @@
 // background.js avant chaque ouverture au raccourci.
 // doc-pip.js (monde isole) parle par le DOM, partage entre les mondes :
 // - attribut data-trinitx-doc-pip sur <html> tant que le PiP est ouvert ;
-// - evenement "trinitx-pip-volume" (detail : volume de 0 a 1) sur document.
+// - evenement "trinitx-pip-volume" (detail : volume de 0 a 1) sur document ;
+// - evenement "trinitx-pip-play" (detail : true = lecture, false = pause).
 //
 // Qualite : en mode Auto, le lecteur plafonne la qualite a la taille de sa
 // video (setAutoViewportSize). Une fois la video dans la petite fenetre PiP,
@@ -93,6 +94,27 @@
     before = null;
   }
 
+  // Fenetre PiP ouverte, onglet cache : Twitch ne recharge un direct qu'une
+  // page visible, alors que la video est a l'ecran dans la fenetre PiP. Tant
+  // qu'elle est ouverte, la page se dit visible. Mesure du 09/12/2026 : sans
+  // ca, lecture demandee depuis la fenetre = rien jusqu'au retour sur l'onglet.
+  const realState = Object.getOwnPropertyDescriptor(Document.prototype, "visibilityState");
+  const realHidden = Object.getOwnPropertyDescriptor(Document.prototype, "hidden");
+  const pipShown = (doc) =>
+    doc === document && !!document.documentElement && document.documentElement.hasAttribute(ATTR);
+  Object.defineProperty(Document.prototype, "visibilityState", {
+    ...realState,
+    get() {
+      return pipShown(this) ? "visible" : realState.get.call(this);
+    },
+  });
+  Object.defineProperty(Document.prototype, "hidden", {
+    ...realHidden,
+    get() {
+      return pipShown(this) ? false : realHidden.get.call(this);
+    },
+  });
+
   const sync = () => (document.documentElement.hasAttribute(ATTR) ? start() : stop());
   new MutationObserver(sync).observe(document.documentElement, {
     attributes: true,
@@ -119,6 +141,22 @@
     // BTTV n'attend pas de resultat ; une promesse resolue evite une erreur en console.
     return Promise.resolve();
   };
+
+  // Lecture et pause du bouton de la fenetre PiP (detail : true = lecture).
+  // Par le lecteur, pas par la <video> : Twitch decharge un direct 2 s apres
+  // sa mise en pause, et video.play() ne le recharge pas. preventDefault dit
+  // a doc-pip.js que c'est fait ; sinon il agit sur la <video>.
+  document.addEventListener("trinitx-pip-play", (e) => {
+    try {
+      const player = findPlayer();
+      if (!player || typeof player.play !== "function") return;
+      if (e.detail === true) player.play();
+      else player.pause();
+      e.preventDefault();
+    } catch (err) {
+      console.warn("[PipPlayer] lecture/pause impossible:", err.message);
+    }
+  });
 
   // Volume par le lecteur (pas par la <video>) : Twitch garde son curseur et
   // son reglage memorise d'accord avec la fenetre PiP.

@@ -515,8 +515,14 @@
       video.addEventListener("play", syncPlay, { signal: events.signal });
       video.addEventListener("pause", syncPlay, { signal: events.signal });
       syncPlay();
+      // Par le lecteur Twitch (player.js, monde MAIN) : un direct en pause y
+      // est decharge et video.play() ne le relance pas. Sans reponse de
+      // player.js (extension rechargee), la <video> directement.
       playBtn.addEventListener("click", () => {
-        if (video.paused) video.play().catch(() => {});
+        const play = video.paused;
+        const ev = new CustomEvent("trinitx-pip-play", { detail: play, cancelable: true });
+        if (!document.dispatchEvent(ev)) return;
+        if (play) video.play().catch(() => {});
         else video.pause();
       });
       chatBtn.addEventListener("click", () => {
