@@ -14,6 +14,7 @@ const DEFAULT_MODULES = {
   twitchPreview: true,
   twitchVolumeLimiter: true,
   twitchSoloAudio: true,
+  twitchYieldAudio: true,
   youtubeCustomSpeed: true,
   youtubeNoTranslation: true,
   youtubeBestQuality: true,

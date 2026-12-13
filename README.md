@@ -22,6 +22,7 @@ extension, avec un popup pour activer/désactiver chacun.
 | **Twitch — Preview au survol**   | twitch.tv          | Preview vidéo en direct de la chaîne au survol d'un streamer dans les listes (sidebar, accueil, catégories, recherche) ; muette, flottante   |
 | **Twitch — Limiteur de volume**  | twitch.tv          | Plafonne les pics de volume (cris) sans toucher au son normal ; curseur de seuil en dB (0 = aucune limite), marche aussi en PiP              |
 | **Twitch — Audio solo**          | twitch.tv          | Un seul onglet Twitch audible à la fois : l'onglet actif prend le son, les autres sont mutés ; sur un onglet non-Twitch, le dernier onglet Twitch actif garde le son |
+| **Twitch — Son cédé aux vidéos** | toutes             | Quand l'onglet affiché (hors Twitch) joue du son, une vidéo X par exemple, Twitch est muté ; il retrouve le son quand l'autre son s'arrête ou quand un onglet Twitch passe devant. Un Twitch muté à la main reste muté |
 | **YouTube — Vitesse perso**      | youtube.com        | Boutons `−` / `+` dans le lecteur pour régler la vitesse au-delà de 2x (jusqu'à 16x) ; clic sur le chiffre = retour à 1x                     |
 | **YouTube — Pas de traduction**  | youtube.com        | Garde titres, descriptions et audio en langue d'origine (intègre [YouTube-No-Translation](https://github.com/YouG-o/YouTube-No-Translation)) |
 | **YouTube — Meilleure qualité**  | youtube.com        | Force automatiquement la plus haute résolution disponible (1080p, 1440p, 4K…) sur chaque vidéo, au lieu de la qualité « Auto »               |
@@ -106,8 +107,8 @@ trinitx-extensions/
 Les modules « content script » (X) sont enregistrés/retirés dynamiquement via
 `chrome.scripting.registerContentScripts()` selon les toggles. Le module PiP est
 piloté par les commandes clavier + `chrome.debugger`.
-Le module « Twitch — Audio solo » vit lui aussi dans `background.js` : il écoute
-`tabs.onActivated` / `windows.onFocusChanged` / `tabs.onUpdated` et pilote
+Les modules « Twitch — Audio solo » et « Twitch — Son cédé aux vidéos » vivent eux aussi dans `background.js` : ils écoutent
+`tabs.onActivated` / `windows.onFocusChanged` / `tabs.onUpdated` et pilotent
 `chrome.tabs.update({ muted })`.
 
 ## Le module « Block en 1 clic »
