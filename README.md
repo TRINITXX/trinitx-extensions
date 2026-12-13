@@ -110,6 +110,8 @@ piloté par les commandes clavier + `chrome.debugger`.
 Les modules « Twitch — Audio solo » et « Twitch — Son cédé aux vidéos » vivent eux aussi dans `background.js` : ils écoutent
 `tabs.onActivated` / `windows.onFocusChanged` / `tabs.onUpdated` et pilotent
 `chrome.tabs.update({ muted })`.
+Le second pose aussi un petit script dans chaque page : il signale tout de suite la pause
+ou la coupure du son d'une vidéo, sans attendre les ~2 s de silence que Chrome laisse passer.
 
 ## Le module « Block en 1 clic »
 

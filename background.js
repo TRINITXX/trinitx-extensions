@@ -238,6 +238,15 @@ const CONTENT_MODULES = {
     runAt: "document_start",
     allFrames: true,
   },
+  // Son cede Twitch : la page dit tout de suite quand ses videos se taisent
+  // (la logique vit dans le service worker, plus bas).
+  twitchYieldAudio: {
+    id: "twitch-yield-audio",
+    js: ["modules/twitch-yield-audio/content.js"],
+    matches: ["http://*/*", "https://*/*"],
+    world: "ISOLATED",
+    runAt: "document_start",
+  },
   // Drapeaux emoji : Windows n'a pas les glyphes, Chrome n'embarque pas de
   // police de secours -> "FR" au lieu du drapeau. Tous les sites, ISOLATED :
   // charge une police Twemoji limitee aux drapeaux et encapsule chaque
@@ -1670,10 +1679,12 @@ chrome.tabs.onRemoved.addListener((tabId) =>
 // fenetre normale focalisee) n'est pas Twitch et produit du son (video X,
 // YouTube...), les onglets Twitch qui ont le son sont coupes. Le son d'un
 // onglet d'arriere-plan ne compte pas. Twitch retrouve le son quand l'autre
-// son s'arrete : des que Chrome dit l'onglet muet (il attend deja ~2 s de
-// silence, mesure le 13/12/2026), apres TWYIELD_RESTORE_MS quand on passe sur
-// un autre onglet (pas de hachage en changeant vite d'onglet), et tout de
-// suite quand un onglet Twitch passe devant.
+// son s'arrete : des que la page dit ses videos muettes (indice de
+// modules/twitch-yield-audio/content.js, ~0,2 s), sinon des que Chrome dit
+// l'onglet muet (il attend ~2 s de silence, mesure le 13/12/2026) ; tout de
+// suite quand l'onglet qui jouait est ferme ou qu'un onglet Twitch passe
+// devant ; apres TWYIELD_RESTORE_MS quand on passe sur un autre onglet (pas
+// de hachage en changeant vite d'onglet).
 //
 // On ne rend le son qu'aux onglets coupes par NOUS (storage.session) : un
 // Twitch coupe a la main reste coupe. Un Twitch remis a la main (raccourci,
@@ -1687,6 +1698,14 @@ let twYieldRestoreTimer = null;
 // L'onglet dont le son a coupe Twitch (memoire seule : perdu au reveil du
 // service worker, la fin du son passe alors par le delai, sans gravite).
 let twYieldSoundTabId = null;
+// Indices de la page : onglet -> numero de l'indice "videos muettes". Chrome
+// le dit encore audible pendant ~2 s : l'indice passe outre. Si Chrome le dit
+// toujours audible TWYIELD_HINT_CHECK_MS apres l'indice, un autre son joue
+// (WebAudio, cadre) : l'indice tombe et Twitch se recoupe. Memoire seule :
+// un indice ne sert que 2 s.
+const twYieldQuietTabs = new Map();
+const TWYIELD_HINT_CHECK_MS = 2500;
+let twYieldHintSeq = 0;
 
 async function isTwitchYieldEnabled() {
   const mods = await getModules();
@@ -1728,7 +1747,10 @@ async function applyTwitchYield(settle = false) {
   const shown = await getShownTab();
   if (shown === undefined) return;
   const shownIsTwitch = !!(shown && isTwitchUrl(shown.url));
-  const otherSound = !!(shown && !shownIsTwitch && shown.audible && !isTabMuted(shown));
+  const audibleShown = !!(shown && !shownIsTwitch && shown.audible && !isTabMuted(shown));
+  // Seul l'indice de la page dit le silence : peut-etre une courte pause.
+  const hintOnly = audibleShown && twYieldQuietTabs.has(shown.id);
+  const otherSound = audibleShown && !hintOnly;
 
   if (otherSound) {
     clearTwYieldTimer();
@@ -1771,19 +1793,23 @@ async function applyTwitchYield(settle = false) {
     }, TWYIELD_RESTORE_MS);
     return;
   }
-  await restoreTwitchYield();
+  await restoreTwitchYield({ keepOverride: hintOnly });
 }
 
 // Fin de l'autre son, ou extinction du module : on rend le son a ce qu'on a
 // coupe. Avec l'audio solo actif, un onglet Twitch qui n'est pas son porteur
 // reste coupe et passe dans la liste de l'audio solo, qui le rendra a son
 // extinction. Les listes sont videes AVANT de demuter : l'evenement mutedInfo
-// qui suit ne doit pas passer pour un geste de l'utilisateur.
-async function restoreTwitchYield() {
+// qui suit ne doit pas passer pour un geste de l'utilisateur. keepOverride :
+// fin du son dite par la page seule (pause peut-etre courte), un Twitch remis
+// a la main reste hors jeu jusqu'au silence confirme par Chrome.
+async function restoreTwitchYield({ keepOverride = false } = {}) {
   clearTwYieldTimer();
   twYieldSoundTabId = null;
   const ours = await getTwYieldSet(TWYIELD_MUTED_KEY);
-  await chrome.storage.session.remove([TWYIELD_MUTED_KEY, TWYIELD_OVERRIDE_KEY]);
+  await chrome.storage.session.remove(
+    keepOverride ? [TWYIELD_MUTED_KEY] : [TWYIELD_MUTED_KEY, TWYIELD_OVERRIDE_KEY],
+  );
   if (!ours.size) return;
   const solo = await isTwitchSoloEnabled();
   const holder = solo ? await getTwSoloHolder() : null;
@@ -1803,6 +1829,40 @@ async function restoreTwitchYield() {
   if (solo && holder == null) scheduleTwSolo(applyTwitchSolo);
 }
 
+chrome.runtime.onMessage.addListener((msg, sender) => {
+  if (!msg || msg.type !== "yield-audio-state") return;
+  const tab = sender.tab;
+  if (!tab || tab.id == null || sender.frameId !== 0) return;
+  const tabId = tab.id;
+  const sound = !!msg.sound;
+  scheduleTwSolo(async () => {
+    // Module coupe : les pages deja injectees parlent encore, on n'ecoute plus.
+    if (!(await isTwitchYieldEnabled())) return;
+    if (sound) {
+      twYieldQuietTabs.delete(tabId);
+    } else {
+      const seq = ++twYieldHintSeq;
+      twYieldQuietTabs.set(tabId, seq);
+      setTimeout(
+        () =>
+          scheduleTwSolo(async () => {
+            if (twYieldQuietTabs.get(tabId) !== seq) return;
+            twYieldQuietTabs.delete(tabId);
+            let now;
+            try {
+              now = await chrome.tabs.get(tabId);
+            } catch {
+              return; // onglet ferme
+            }
+            if (now.audible) await applyTwitchYield();
+          }),
+        TWYIELD_HINT_CHECK_MS,
+      );
+    }
+    await applyTwitchYield();
+  });
+});
+
 chrome.tabs.onActivated.addListener(() => scheduleTwSolo(() => applyTwitchYield()));
 
 chrome.windows.onFocusChanged.addListener((windowId) => {
@@ -1813,6 +1873,9 @@ chrome.windows.onFocusChanged.addListener((windowId) => {
 });
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  // Chrome a change d'avis sur le son de l'onglet (silence confirme, ou son
+  // reparti) : l'indice de la page ne sert plus.
+  if (changeInfo.audible !== undefined) twYieldQuietTabs.delete(tabId);
   // Un Twitch que NOUS avions coupe vient d'etre remis par quelqu'un d'autre :
   // on le laisse tranquille jusqu'a la fin de l'autre son.
   if (changeInfo.mutedInfo && !changeInfo.mutedInfo.muted && isTwitchUrl(tab.url)) {
@@ -1850,9 +1913,16 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 
 chrome.tabs.onRemoved.addListener((tabId) =>
   scheduleTwSolo(async () => {
+    twYieldQuietTabs.delete(tabId);
     for (const key of [TWYIELD_MUTED_KEY, TWYIELD_OVERRIDE_KEY]) {
       const ids = await getTwYieldSet(key);
       if (ids.delete(tabId)) await setTwYieldSet(key, ids);
+    }
+    // L'onglet qui jouait est ferme : pas de delai pour l'onglet qui le
+    // remplace devant.
+    if (tabId === twYieldSoundTabId) {
+      twYieldSoundTabId = null;
+      await applyTwitchYield(true);
     }
   }),
 );
@@ -2251,7 +2321,12 @@ chrome.runtime.onInstalled.addListener(async () => {
   await syncRegistrations();
   await syncContextMenus();
   if (await isTwitchSoloEnabled()) scheduleTwSolo(applyTwitchSolo);
-  if (await isTwitchYieldEnabled()) scheduleTwSolo(() => applyTwitchYield());
+  if (await isTwitchYieldEnabled()) {
+    scheduleTwSolo(() => applyTwitchYield());
+    // Sans lui, un onglet deja ouvert attendrait les 2 s de Chrome jusqu'a
+    // son prochain chargement. Le script remplace une copie orpheline.
+    injectIntoOpenTabs("twitchYieldAudio");
+  }
   lockOpenXTabs();
 });
 
