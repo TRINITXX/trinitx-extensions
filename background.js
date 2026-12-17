@@ -665,9 +665,9 @@ function placeByNativeHost(bounds, dpr, hint) {
     });
 }
 
-// Fenetre PiP : rend le clavier a la fenetre du dessous apres son ouverture
-// et apres chaque clic dedans. Sinon Ctrl+W (reserve par Chrome) ferme la
-// fenetre PiP au lieu de l'onglet. Sous Windows, Chrome active alors la
+// Fenetre PiP : rend le clavier a la fenetre du dessous apres son ouverture,
+// et apres un clic des que la souris en sort ou que Ctrl est appuye (doc-pip.js).
+// Sinon Ctrl+W (reserve par Chrome) ferme la fenetre PiP au lieu de l'onglet. Sous Windows, Chrome active alors la
 // fenetre visible suivante dans l'empilement : celle d'avant le clic.
 // Seulement Deactivate : activer une autre fenetre par programme a deplace et
 // redimensionne des fenetres pendant les tests (31/10/2026), retirer le focus
@@ -1726,20 +1726,37 @@ function clearTwYieldTimer() {
   twYieldRestoreTimer = null;
 }
 
+// Derniere fenetre Chrome focalisee autre que la fenetre PiP (listee
+// "normal", alwaysOnTop) : celle que la fenetre PiP recouvre. Apres un clic,
+// la fenetre PiP garde le clavier tant que la souris est dessus (doc-pip.js),
+// parfois longtemps. storage.session : le service worker s'endort.
+const SHOWN_WINDOW_KEY = "lastShownWindowId";
+chrome.windows.onFocusChanged.addListener(async (windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+  try {
+    const win = await chrome.windows.get(windowId);
+    if (win.type === "normal" && !win.alwaysOnTop) {
+      await chrome.storage.session.set({ [SHOWN_WINDOW_KEY]: windowId });
+    }
+  } catch {} // fenetre deja fermee
+});
+
 // L'onglet affiche ; undefined quand on ne peut pas trancher : la fenetre de
-// devant est la fenetre PiP (listee "normal", alwaysOnTop), qui rend aussitot
-// le focus a la fenetre d'en dessous (un onFocusChanged suit).
+// devant est la fenetre PiP et la fenetre qu'elle recouvre est inconnue.
 async function getShownTab() {
   try {
     const win = await chrome.windows.getLastFocused({
       populate: true,
       windowTypes: ["normal"],
     });
-    if (win.alwaysOnTop) return undefined;
-    return (win.tabs || []).find((t) => t.active) || null;
+    if (!win.alwaysOnTop) return (win.tabs || []).find((t) => t.active) || null;
   } catch {
     return null; // aucune fenetre
   }
+  const { [SHOWN_WINDOW_KEY]: id } = await chrome.storage.session.get(SHOWN_WINDOW_KEY);
+  if (id == null) return undefined;
+  const [tab] = await chrome.tabs.query({ active: true, windowId: id }).catch(() => []);
+  return tab || undefined;
 }
 
 async function applyTwitchYield(settle = false) {

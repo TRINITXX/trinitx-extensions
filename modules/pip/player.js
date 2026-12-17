@@ -6,22 +6,17 @@
 // doc-pip.js (monde isole) parle par le DOM, partage entre les mondes :
 // - attribut data-trinitx-doc-pip sur <html> tant que le PiP est ouvert ;
 // - evenement "trinitx-pip-volume" (detail : volume de 0 a 1) sur document ;
-// - evenement "trinitx-pip-play" (detail : true = lecture, false = pause).
+// - evenement "trinitx-pip-play" (detail : true = lecture, false = pause) ;
+// - evenement "trinitx-pip-seek" (detail : moment vise, en secondes) ;
+// - evenement "trinitx-pip-duration" : reponse immediate par l'evenement
+//   "trinitx-pip-duration-value" (detail : duree, Infinity en direct).
 //
 // Qualite : en mode Auto, le lecteur plafonne la qualite a la taille de sa
 // video (setAutoViewportSize). Une fois la video dans la petite fenetre PiP,
 // il descend seul a 360p. Le PiP natif n'a pas ce souci (la video reste dans
 // la page).
 (() => {
-  if (window.__trinitxPipPlayer) return;
-  window.__trinitxPipPlayer = true;
-
-  const ATTR = "data-trinitx-doc-pip";
-  const CHECK_MS = 5000; // Twitch peut re-baisser la qualite : on la reverifie
   const CACHE_MS = 2000; // le curseur de volume appelle findPlayer en rafale
-
-  let timer = 0;
-  let before = null; // { auto, quality } avant le PiP, remis a la fermeture
   let cached = null;
   let cachedAt = 0;
 
@@ -45,6 +40,46 @@
     }
     return cached;
   }
+
+  // Rediffusion dans la fenetre PiP : duree et saut, par le lecteur (la
+  // <video> de Twitch annonce une duree de 2^30 s, mesure du 17/12/2026).
+  // Garde a part : une copie plus ancienne de ce script, restee dans la page
+  // apres un rechargement de l'extension, n'a pas ces ecouteurs.
+  if (!window.__trinitxPipSeek) {
+    window.__trinitxPipSeek = true;
+    document.addEventListener("trinitx-pip-duration", () => {
+      let d = NaN;
+      try {
+        const player = findPlayer();
+        if (player && typeof player.getDuration === "function") d = Number(player.getDuration());
+      } catch (err) {
+        console.warn("[PipPlayer] duree illisible:", err.message);
+      }
+      document.dispatchEvent(new CustomEvent("trinitx-pip-duration-value", { detail: d }));
+    });
+    // preventDefault dit a doc-pip.js que c'est fait ; sinon il agit sur la <video>.
+    document.addEventListener("trinitx-pip-seek", (e) => {
+      const t = Number(e.detail);
+      if (!Number.isFinite(t)) return;
+      try {
+        const player = findPlayer();
+        if (!player || typeof player.seekTo !== "function") return;
+        player.seekTo(Math.max(0, t));
+        e.preventDefault();
+      } catch (err) {
+        console.warn("[PipPlayer] saut impossible:", err.message);
+      }
+    });
+  }
+
+  if (window.__trinitxPipPlayer) return;
+  window.__trinitxPipPlayer = true;
+
+  const ATTR = "data-trinitx-doc-pip";
+  const CHECK_MS = 5000; // Twitch peut re-baisser la qualite : on la reverifie
+
+  let timer = 0;
+  let before = null; // { auto, quality } avant le PiP, remis a la fermeture
 
   function bestQuality(player) {
     let best = null;

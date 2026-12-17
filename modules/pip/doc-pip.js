@@ -25,6 +25,8 @@
 //   grande. Aucun recalage automatique : la taille est celle qu'Alexis donne.
 // Double-clic sur la video : la fenetre passe a ce plafond de 80 %, centree
 // sur l'ecran ; double-clic encore : retour a la place d'avant (Alexis, 05/11/2026).
+// Rediffusion : barre de temps et sauts de 10 s, par deux boutons et par les
+// fleches du clavier (Alexis, 17/12/2026), voir enableSeek.
 (() => {
   // Extension rechargee : l'ancien script reste dans la page, sans acces a
   // chrome.* ; le nouveau prend sa place au lieu de s'effacer devant lui.
@@ -51,6 +53,10 @@
   const RATIO = 16 / 9;
   const DRAG_THRESHOLD = 4; // px avant qu'un appui sur la video devienne un deplacement
   const DOUBLE_CLICK_MS = 500; // delai de double-clic par defaut de Windows
+  const SKIP_S = 10; // saut des boutons et des fleches (s)
+  const SEEK_CHAIN_MS = 1000; // sauts enchaines : le suivant part du moment vise
+  const REPEAT_MS = 200; // fleche maintenue : cadence des sauts
+  const DURATION_MS = 5000; // relecture de la duree (rediffusion encore en cours)
   const POLL_MS = 5000; // suivi de la chaine (raid, navigation)
   const OPEN_ATTR = "data-trinitx-doc-pip"; // sur <html> : lu par player.js (monde MAIN)
   const NATIVE_ATTR = "data-trinitx-native-pip"; // sur <html> : repli natif voulu par background.js
@@ -91,6 +97,27 @@
       stroke-linecap: round; stroke-linejoin: round; }
     .bar input[type=range] { width: 80px; margin: 0; accent-color: #9147ff; cursor: pointer; }
     .bar input[hidden] { display: none; }
+    .bar button.skip { gap: 2px; padding: 0 6px; }
+    /* Rediffusion : barre de temps sur sa propre rangee, position a gauche et
+       duree a droite, boutons inchanges en dessous (Alexis, 17/12/2026). */
+    .bar.vod { flex-wrap: wrap; row-gap: 2px; padding-top: 36px; }
+    .seekrow { flex: 0 0 100%; display: flex; align-items: center; gap: 8px; }
+    .seekrow[hidden] { display: none; }
+    .time { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .time.dur { color: #adadb8; }
+    .seek { position: relative; flex: 1 1 auto; height: 14px; display: flex; align-items: center; cursor: pointer; }
+    .seek .track { position: relative; width: 100%; height: 4px; border-radius: 2px; background: rgba(255,255,255,.28); }
+    .seek:hover .track, .stage.seeking .seek .track { height: 6px; }
+    .seek .buf, .seek .fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; }
+    .seek .buf { background: rgba(255,255,255,.45); }
+    .seek .fill { background: #9147ff; }
+    .seek .knob { position: absolute; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px;
+      border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px #9147ff; opacity: 0; }
+    .seek .tip { position: absolute; bottom: 18px; transform: translateX(-50%); padding: 2px 6px;
+      border-radius: 4px; background: rgba(0,0,0,.85); font-size: 11px; font-weight: 600;
+      font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; opacity: 0; }
+    .seek:hover .knob, .seek:hover .tip, .stage.seeking .knob, .stage.seeking .tip { opacity: 1; }
+    .stage.seeking .bar { opacity: 1; }
     /* Chat sous la video, sa hauteur suit la fenetre. */
     /* Chat affiche : la video prend toute la largeur en 16/9, au plus
        65 % de la hauteur, et le chat tout le reste. Une fenetre plus
@@ -130,6 +157,8 @@
     pause: [["rect", { x: 6, y: 4, width: 4, height: 16, rx: 1 }], ["rect", { x: 14, y: 4, width: 4, height: 16, rx: 1 }]],
     play: [["polygon", { points: "6 3 20 12 6 21 6 3" }]],
     chat: [["path", { d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" }]],
+    back: [["path", { d: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" }], ["path", { d: "M3 3v5h5" }]],
+    fwd: [["path", { d: "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" }], ["path", { d: "M21 3v5h-5" }]],
     pin: [
       ["path", { d: "M12 17v5" }],
       ["path", { d: "M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" }],
@@ -220,6 +249,33 @@
   function releaseFocus(win) {
     const hint = { left: win.screenX, top: win.screenY, width: win.outerWidth, height: win.outerHeight };
     chrome.runtime.sendMessage({ type: "doc-pip-blur", hint }).catch(() => {});
+  }
+
+  // Apres un clic, la fenetre garde le clavier tant que la souris est dessus
+  // (fleches de la rediffusion, Alexis 17/12/2026). Il repart a la fenetre du
+  // dessous quand la souris sort, et des que Ctrl est appuye : Ctrl+W ferme
+  // alors l'onglet du dessous, jamais la fenetre PiP.
+  function keepFocusWhileHovered(s) {
+    const { win } = s;
+    const doc = win.document;
+    const release = () => {
+      if (doc.hasFocus()) releaseFocus(win);
+    };
+    const opts = { capture: true, signal: s.events.signal };
+    doc.addEventListener("keydown", (e) => {
+      if (e.key === "Control" || e.ctrlKey) release();
+    }, opts);
+    doc.documentElement.addEventListener("mouseleave", release, { signal: s.events.signal });
+    // Un bouton clique ne garde pas le clavier : Espace le relancerait.
+    doc.addEventListener("mousedown", (e) => {
+      if (typeof e.target.closest === "function" && e.target.closest("button")) e.preventDefault();
+    }, opts);
+    // Bouton relache hors de la fenetre (glisser sur la barre de temps) : la
+    // souris etait capturee, la sortie n'a peut-etre pas ete vue.
+    doc.addEventListener("pointerup", (e) => {
+      const out = e.clientX < 0 || e.clientY < 0 || e.clientX >= win.innerWidth || e.clientY >= win.innerHeight;
+      if (out) win.setTimeout(release, 0);
+    }, opts);
   }
 
   function startChat(s) {
@@ -364,6 +420,172 @@
       .catch(() => {});
   }
 
+  // Duree de la video, demandee au lecteur (player.js, monde MAIN), qui
+  // repond tout de suite par un autre evenement. NaN : direct (duree
+  // infinie), ou pas de reponse (copie de player.js d'avant un rechargement).
+  function readDuration() {
+    let d = NaN;
+    const onValue = (e) => {
+      d = Number(e.detail);
+    };
+    document.addEventListener("trinitx-pip-duration-value", onValue);
+    try {
+      document.dispatchEvent(new CustomEvent("trinitx-pip-duration"));
+    } finally {
+      document.removeEventListener("trinitx-pip-duration-value", onValue);
+    }
+    return Number.isFinite(d) && d > 0 ? d : NaN;
+  }
+
+  function formatTime(t, long) {
+    const n = Math.max(0, Math.floor(t));
+    const m = Math.floor((n % 3600) / 60);
+    const sec = String(n % 60).padStart(2, "0");
+    return long ? `${Math.floor(n / 3600)}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+  }
+
+  // Fin de la partie chargee autour de la position.
+  function bufferedEnd(video) {
+    const t = video.currentTime;
+    const b = video.buffered;
+    for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 1 && t <= b.end(i)) return b.end(i);
+    return t;
+  }
+
+  function seekBar(doc) {
+    const el = (tag, cls) => {
+      const node = doc.createElement(tag);
+      node.className = cls;
+      return node;
+    };
+    const row = el("div", "seekrow");
+    const pos = el("span", "time pos");
+    const dur = el("span", "time dur");
+    const seek = el("div", "seek");
+    const track = el("div", "track");
+    const buf = el("div", "buf");
+    const fill = el("div", "fill");
+    const knob = el("div", "knob");
+    const tip = el("div", "tip");
+    track.append(buf, fill, knob);
+    seek.append(track, tip);
+    row.append(pos, seek, dur);
+    row.hidden = true;
+    return { row, pos, dur, seek, track, buf, fill, knob, tip };
+  }
+
+  // Rediffusion : barre de temps (un appui ou un glisser y choisit le moment,
+  // le saut part au relachement), boutons et fleches qui reculent ou avancent
+  // de 10 s. Saut et duree par le lecteur (player.js) : la <video> de Twitch
+  // annonce 2^30 s. Position = currentTime de la <video> (egal a celle du
+  // lecteur, mesure). Direct, ou player.js muet : tout reste cache.
+  function enableSeek(s, ui) {
+    const { video, stage } = s;
+    const opts = { signal: s.events.signal };
+    let duration = NaN;
+    let readAt = 0;
+    let preview = null; // fraction visee pendant un appui sur la barre
+    let pending = null; // { t, at } : dernier saut demande
+    const canSeek = () => Number.isFinite(duration);
+    const long = () => duration >= 3600;
+    const pct = (t) => `${Math.min(100, Math.max(0, (t / duration) * 100))}%`;
+
+    const paint = () => {
+      if (!canSeek()) return;
+      const t = preview != null ? preview * duration : video.currentTime;
+      ui.pos.textContent = formatTime(t, long());
+      ui.dur.textContent = formatTime(duration, long());
+      ui.fill.style.width = pct(t);
+      ui.knob.style.left = pct(t);
+      ui.buf.style.width = pct(bufferedEnd(video));
+    };
+    const refresh = () => {
+      readAt = Date.now();
+      duration = readDuration();
+      const on = canSeek();
+      ui.row.hidden = ui.back.hidden = ui.fwd.hidden = !on;
+      ui.bar.classList.toggle("vod", on);
+      paint();
+    };
+
+    // Par le lecteur ; sans reponse de player.js, la <video> directement.
+    const seekTo = (t) => {
+      const target = Math.min(Math.max(0, t), Math.max(0, duration - 1));
+      if (!Number.isFinite(target)) return; // duree perdue pendant un appui sur la barre
+      pending = { t: target, at: Date.now() };
+      const ev = new CustomEvent("trinitx-pip-seek", { detail: target, cancelable: true });
+      if (document.dispatchEvent(ev)) video.currentTime = target;
+    };
+    // Plusieurs appuis rapproches s'additionnent, meme si le lecteur n'a pas
+    // encore fini le saut d'avant.
+    const skip = (delta) => {
+      if (!canSeek()) return;
+      const chained = pending && Date.now() - pending.at < SEEK_CHAIN_MS;
+      seekTo((chained ? pending.t : video.currentTime) + delta);
+    };
+
+    const fractionAt = (e) => {
+      const r = ui.track.getBoundingClientRect();
+      return r.width ? Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) : 0;
+    };
+    const showTip = (f) => {
+      ui.tip.textContent = formatTime(f * duration, long());
+      ui.tip.style.left = `${f * 100}%`;
+    };
+    const endPreview = (commit) => {
+      if (preview == null) return;
+      const f = preview;
+      preview = null;
+      stage.classList.remove("seeking");
+      if (commit) seekTo(f * duration);
+      paint();
+    };
+    ui.seek.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || !canSeek()) return;
+      ui.seek.setPointerCapture(e.pointerId);
+      preview = fractionAt(e);
+      stage.classList.add("seeking");
+      showTip(preview);
+      paint();
+    }, opts);
+    ui.seek.addEventListener("pointermove", (e) => {
+      if (!canSeek()) return;
+      const f = fractionAt(e);
+      showTip(f);
+      if (preview == null) return;
+      preview = f;
+      paint();
+    }, opts);
+    ui.seek.addEventListener("pointerup", () => endPreview(true), opts);
+    ui.seek.addEventListener("pointercancel", () => endPreview(false), opts);
+    ui.seek.addEventListener("lostpointercapture", () => endPreview(false), opts);
+
+    ui.back.addEventListener("click", () => skip(-SKIP_S), opts);
+    ui.fwd.addEventListener("click", () => skip(SKIP_S), opts);
+    // Capture : le curseur de volume, s'il a le clavier, ne bouge pas.
+    // Fleche maintenue : un saut tous les REPEAT_MS au plus, pas un par
+    // repetition du clavier (chaque grand saut relance le chat de la rediffusion).
+    let repeatAt = 0;
+    s.win.document.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || !canSeek()) return;
+      e.preventDefault();
+      if (e.repeat && Date.now() - repeatAt < REPEAT_MS) return;
+      repeatAt = Date.now();
+      skip(e.key === "ArrowLeft" ? -SKIP_S : SKIP_S);
+    }, { capture: true, signal: s.events.signal });
+
+    // Duree relue de temps en temps : rediffusion d'un direct encore en
+    // cours, ou autre video lancee sous la fenetre.
+    video.addEventListener("timeupdate", () => {
+      if (Date.now() - readAt > DURATION_MS) refresh();
+      else paint();
+    }, opts);
+    video.addEventListener("seeking", paint, opts);
+    video.addEventListener("durationchange", refresh, opts);
+    refresh();
+  }
+
   const validLayout = (b) =>
     !!b && ["left", "top", "width", "height"].every((k) => Number.isFinite(b[k])) && b.width >= 100 && b.height >= 100;
 
@@ -406,8 +628,8 @@
   }
 
   // Double-clic sur la video : agrandir au maximum, ou revenir a la place
-  // d'avant. Compte a la main sur pointerup (pas l'evenement dblclick) :
-  // chaque clic rend le clavier a la fenetre du dessous entre les deux.
+  // d'avant. Compte a la main sur pointerup (pas l'evenement dblclick), ou
+  // le glisser de la fenetre sait deja si c'etait un clic.
   // Le sens se lit sur la taille reelle : une fenetre agrandie puis
   // retrecie a la main s'agrandit de nouveau. Au maximum sans place d'avant
   // (agrandie a la main, ou apres l'epingle ou l'arrivee sur un site, qui
@@ -469,6 +691,13 @@
     const bar = doc.createElement("div");
     bar.className = "bar";
     const playBtn = button(doc, "play", "pause");
+    const backBtn = button(doc, "skip", "back", "10");
+    backBtn.title = "Reculer de 10 s (flèche gauche)";
+    backBtn.hidden = true;
+    const fwdBtn = button(doc, "skip", "fwd", "10");
+    fwdBtn.title = "Avancer de 10 s (flèche droite)";
+    fwdBtn.hidden = true;
+    const seekUi = seekBar(doc);
     const muteBtn = button(doc, "mute", "volume");
     const volume = doc.createElement("input");
     volume.type = "range";
@@ -483,7 +712,7 @@
     pinBtn.title = "Remettre la fenêtre à sa place (clic droit : retenir la place actuelle)";
     const chatBtn = button(doc, "chat", "chat", "Chat");
     chatBtn.hidden = !chatSource(page); // page sans chaine ni rediffusion : pas de chat
-    bar.append(playBtn, muteBtn, volume, spacer, pinBtn, chatBtn);
+    bar.append(seekUi.row, backBtn, playBtn, fwdBtn, muteBtn, volume, spacer, pinBtn, chatBtn);
     const band = doc.createElement("div");
     band.className = "band";
     band.hidden = true;
@@ -533,11 +762,8 @@
       enableSound(s, muteBtn, volume);
       enableLayout(s, pinBtn);
       enableDrag(s);
-      // Apres chaque clic ou glisser dans la fenetre, le clavier repart.
-      doc.addEventListener("pointerup", () => win.setTimeout(() => releaseFocus(win), 0), {
-        capture: true,
-        signal: events.signal,
-      });
+      enableSeek(s, { ...seekUi, bar, back: backBtn, fwd: fwdBtn });
+      keepFocusWhileHovered(s);
       win.addEventListener("resize", onResize, { signal: events.signal });
       setChat(chatOn);
       s.poll = setInterval(followChannel, POLL_MS);
