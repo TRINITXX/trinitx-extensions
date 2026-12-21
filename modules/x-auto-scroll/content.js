@@ -33,7 +33,12 @@
   const AUTOSCROLL_POLL_MS = 100; // lazy-load poll interval
   const STUCK_LIMIT = 4; // consecutive "bottom & no growth" before giving up
   const RESUME_TRACKING_DELAY_MS = 2500; // resume tracking after a jump
-  const TELEPORT_GUARD_MS = 2000; // Feature 1: window to re-assert pos if X resets scroll
+
+  // --- Landing on a tweet (both features) ---
+  const LAND_MIN_MS = 2000; // hold at least this long: X may reset the scroll late
+  const LAND_QUIET_MS = 600; // then stop once the tweet hasn't drifted for this long
+  const LAND_MAX_MS = 10000; // hard stop (search included)
+  const LANDED_TOLERANCE_PX = 1;
 
   let lastSeenHref = null;
   let isAutoScrolling = false;
@@ -50,6 +55,8 @@
   // Teardown of the auto-scroll run in progress (set by startAutoScroll), so
   // cancelling from the outside also drops its listeners and timers.
   let stopCurrentRun = null;
+  // Same for the landing in progress (set by landOnTweet).
+  let stopLanding = null;
   const pageLoadTime = Date.now(); // when this x.com tab was loaded (for INITIAL_SAVE_DELAY_MS)
 
   function log(...args) {
@@ -71,31 +78,17 @@
     return text.includes("pour vous") || text.includes("for you");
   }
 
-  // --- Smooth scroll utility ---
-
-  function smoothScrollTo(targetY) {
-    const start = document.documentElement.scrollTop;
-    const distance = targetY - start;
-    const duration = Math.min(600, Math.abs(distance) * 0.5);
-    let startTime = null;
-
-    function step(timestamp) {
-      if (!startTime) startTime = timestamp;
-      const elapsed = timestamp - startTime;
-      const progress = Math.min(elapsed / duration, 1);
-      const ease = 1 - Math.pow(1 - progress, 3);
-      document.documentElement.scrollTop = start + distance * ease;
-      if (progress < 1) requestAnimationFrame(step);
-    }
-
-    requestAnimationFrame(step);
-  }
-
   // --- Tweet helpers ---
 
   function getTweetHref(tweet) {
     const link = tweet.querySelector('a[href*="/status/"]');
     return link ? link.getAttribute("href") : null;
+  }
+
+  // A tweet hidden by an ad blocker or another module (display: none) stays in
+  // the DOM without a box: it can't tell where we are.
+  function isDisplayed(tweet) {
+    return tweet.getClientRects().length > 0;
   }
 
   function findNextTweetAfterButton(button) {
@@ -106,7 +99,7 @@
         let sibling = cell.nextElementSibling;
         while (sibling) {
           const tweet = sibling.querySelector(TWEET_SELECTOR);
-          if (tweet) return tweet;
+          if (tweet && isDisplayed(tweet)) return tweet;
           sibling = sibling.nextElementSibling;
         }
       }
@@ -115,15 +108,27 @@
     return null;
   }
 
+  // Lowest match on the page: when a new post repeats the tweet (repost, reply
+  // shown under it), that copy sits above the one we were reading.
   function findTweetByHref(href) {
     const links = document.querySelectorAll('a[href*="/status/"]');
-    for (const link of links) {
-      if (link.getAttribute("href") === href) {
-        const tweet = link.closest(TWEET_SELECTOR);
+    for (let i = links.length - 1; i >= 0; i--) {
+      if (links[i].getAttribute("href") === href) {
+        const tweet = links[i].closest(TWEET_SELECTOR);
         if (tweet) return tweet;
       }
     }
     return null;
+  }
+
+  // Hrefs of the displayed tweets sitting below `tweet`.
+  function getHrefsBelow(tweet) {
+    const tweets = [...document.querySelectorAll(TWEET_SELECTOR)];
+    return tweets
+      .slice(tweets.indexOf(tweet) + 1)
+      .filter(isDisplayed)
+      .map(getTweetHref)
+      .filter(Boolean);
   }
 
   // Topmost tweet currently sitting at the reading line (deterministic
@@ -164,55 +169,135 @@
     const safetyTimer = setTimeout(done, 2000);
   }
 
+  // --- Landing on a tweet ---
+
+  // Bring `href` to `desiredTop` px from the top of the viewport and hold it
+  // there until the layout settles. X only guesses the height of the tweets it
+  // hasn't rendered yet and fixes its guess as they render, which moves
+  // everything below them: a position computed once ends up several tweets off,
+  // so it is measured again on every frame.
+  // If the tweet isn't rendered, walk towards it: down, or up when several of
+  // `hrefsBelow` (tweets known to be under it) show up first. A single one
+  // proves nothing: a new post can repeat it higher up. For the same reason, a
+  // copy of the tweet only counts once one of `hrefsBelow` is seen under it.
+  // Any scroll input from the user stops it.
+  function landOnTweet(href, desiredTop, { hrefsBelow = [], onEnd } = {}) {
+    if (stopLanding) stopLanding();
+
+    const docEl = document.documentElement;
+    const below = new Set(hrefsBelow);
+    const USER_INPUTS = ["wheel", "touchstart", "keydown", "mousedown"];
+    // Time is counted in rendered frames: a hidden tab renders nothing, so the
+    // landing resumes where it was when the tab comes back.
+    let elapsed = 0;
+    let lastFrame = null;
+    let lastMove = 0;
+    let lastStep = 0;
+    let landedTop = null; // scrollTop of the last frame that saw the tweet
+    let landedTweet = null; // its element, already told apart from a copy
+    let rafId = null;
+
+    function end(reason) {
+      cancelAnimationFrame(rafId);
+      for (const type of USER_INPUTS) {
+        window.removeEventListener(type, onUserInput, true);
+      }
+      stopLanding = null;
+      log("landing ended:", reason);
+      if (onEnd) onEnd(reason);
+    }
+
+    function onUserInput(e) {
+      // Ctrl+Tab and the like don't scroll the page.
+      if (e.type === "keydown" && (e.ctrlKey || e.altKey || e.metaKey)) return;
+      end("user input");
+    }
+
+    function findTarget() {
+      const tweet = findTweetByHref(href);
+      if (!tweet || tweet === landedTweet || !below.size) return tweet;
+      return getHrefsBelow(tweet).some((h) => below.has(h)) ? tweet : null;
+    }
+
+    function frame(now) {
+      if (!isOnHomePage()) {
+        end("left the timeline");
+        return;
+      }
+      if (lastFrame !== null) elapsed += Math.min(now - lastFrame, 100);
+      lastFrame = now;
+
+      const tweet = findTarget();
+      if (tweet && !isDisplayed(tweet)) {
+        end("tweet hidden");
+        return;
+      }
+      if (tweet) {
+        landedTweet = tweet;
+        const before = docEl.scrollTop;
+        const drift = tweet.getBoundingClientRect().top - desiredTop;
+        if (Math.abs(drift) > LANDED_TOLERANCE_PX) {
+          docEl.scrollTop = before + drift;
+          // Unchanged = already at the very top or bottom of the page.
+          if (docEl.scrollTop !== before) lastMove = elapsed;
+        }
+        landedTop = docEl.scrollTop;
+        if (elapsed >= LAND_MIN_MS && elapsed - lastMove >= LAND_QUIET_MS) {
+          end("landed");
+          return;
+        }
+      } else if (landedTop !== null && docEl.scrollTop < landedTop / 2) {
+        // X scrolled back to the top after we landed: return to where we were.
+        docEl.scrollTop = landedTop;
+        lastMove = lastStep = elapsed;
+      } else if (elapsed - lastStep >= RENDER_SETTLE_MS) {
+        const tooLow =
+          [...document.querySelectorAll(TWEET_SELECTOR)].filter((el) =>
+            below.has(getTweetHref(el)),
+          ).length >= 2;
+        const step = window.innerHeight * AUTOSCROLL_STEP_FRACTION;
+        docEl.scrollTop += tooLow ? -step : step;
+        lastMove = lastStep = elapsed;
+      }
+
+      if (elapsed >= LAND_MAX_MS) {
+        end(tweet ? "landed" : "not found");
+        return;
+      }
+      rafId = requestAnimationFrame(frame);
+    }
+
+    for (const type of USER_INPUTS) {
+      window.addEventListener(type, onUserInput, {
+        capture: true,
+        passive: true,
+      });
+    }
+    stopLanding = () => end("replaced");
+    rafId = requestAnimationFrame(frame);
+  }
+
   // --- Feature 1: Keep reading position when loading "voir X nouveaux" ---
 
   // After X prepends the new posts (and scrolls to top, virtualizing the tweet
-  // we were on), jump straight back to that tweet. The click on "voir X
-  // nouveaux" always happens at the top of the timeline, so the tweet we were
-  // reading now sits exactly at `heightDelta` (the height of the inserted
-  // posts). Teleport there in one assignment, let the virtualizer render
-  // around the new position, then settle precisely on the tweet by href.
-  // If the estimate misses, do nothing — the user just scrolls manually.
-  function repositionToReadingTweet(href, beforeTop, beforeHeight) {
+  // we were on), jump back to that tweet. The click on "voir X nouveaux" always
+  // happens at the top of the timeline, so the height of the inserted posts is
+  // a first guess of where it now sits; landOnTweet does the rest.
+  function repositionToReadingTweet(href, desiredTop, beforeHeight, hrefsBelow) {
+    if (isAutoScrolling) return; // scroll-to-last-seen started meanwhile
     const docEl = document.documentElement;
-
     const heightDelta = docEl.scrollHeight - beforeHeight;
-    if (heightDelta <= 0) {
-      log("no height growth — nothing to do");
-      return;
-    }
-    let target = heightDelta;
-    docEl.scrollTop = target;
+    if (heightDelta > 0) docEl.scrollTop = heightDelta;
     log("teleported by height delta:", heightDelta);
-
-    const t0 = Date.now();
-    let found = null;
-
-    (function verifyAndGuard() {
-      // X sometimes issues its own scroll-to-top a beat after prepending the
-      // posts, yanking us back up right after the teleport: re-assert the
-      // position whenever the page snaps back near the top during the guard
-      // window.
-      if (docEl.scrollTop < Math.min(400, target / 2)) {
-        log("scroll reset by X — re-teleporting");
-        docEl.scrollTop = target;
-      }
-      if (!found) {
-        found = findTweetByHref(href);
-        if (found) {
-          target =
-            docEl.scrollTop + found.getBoundingClientRect().top - beforeTop;
-          smoothScrollTo(target);
-          log("reading position restored");
-        } else if (Date.now() - t0 >= AUTOSCROLL_STEP_WAIT_MS) {
-          log("teleport miss — giving up");
-          return;
-        }
-      }
-      if (Date.now() - t0 < TELEPORT_GUARD_MS) {
-        setTimeout(verifyAndGuard, AUTOSCROLL_POLL_MS);
-      }
-    })();
+    const start = docEl.scrollTop;
+    landOnTweet(href, desiredTop, {
+      hrefsBelow,
+      onEnd: (reason) => {
+        if (reason !== "not found") return;
+        docEl.scrollTop = start;
+        showToast("Position de lecture introuvable");
+      },
+    });
   }
 
   function handleClick(e) {
@@ -252,9 +337,10 @@
     // teleport back to it via the height delta.
     const beforeTop = targetTweet.getBoundingClientRect().top;
     const beforeHeight = document.documentElement.scrollHeight;
+    const hrefsBelow = getHrefsBelow(targetTweet);
 
     waitForDomStable(() =>
-      repositionToReadingTweet(href, beforeTop, beforeHeight),
+      repositionToReadingTweet(href, beforeTop, beforeHeight, hrefsBelow),
     );
   }
 
@@ -568,11 +654,7 @@
       stop();
       trackingPaused = true; // don't re-save while we settle on the target
 
-      const targetY =
-        tweet.getBoundingClientRect().top +
-        document.documentElement.scrollTop -
-        SCROLL_OFFSET;
-      smoothScrollTo(targetY);
+      landOnTweet(targetHref, SCROLL_OFFSET);
 
       // Highlight the found tweet briefly
       tweet.style.outline = "2px solid #1d9bf0";
