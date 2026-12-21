@@ -1,6 +1,6 @@
 # TRINITX Extensions perso
 
-Suite perso regroupant 17 modules + 1 action utilitaire dans une seule
+Suite perso regroupant 23 modules + 1 action utilitaire dans une seule
 extension, avec un popup pour activer/désactiver chacun.
 
 | Module                           | Site(s)            | Ce qu'il fait                                                                                                                                |

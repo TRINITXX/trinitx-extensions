@@ -11,12 +11,12 @@ Read `AGENTS.md` first for the architecture (dynamic runtime registration, no `c
 
 ## Step 1 — Collect the module spec
 
-If `$ARGUMENTS` named the module, use it; otherwise ask the user for whatever is missing:
+Work out the spec below from the request (`$ARGUMENTS` included). Ask the user only when what the module should do, or on which site, is unclear:
 
 - **key** — camelCase, used as the storage flag and `data-module` value (e.g. `xMyFeature`).
 - **id** — kebab-case, the registration id and folder name (e.g. `x-my-feature`).
 - **matches** — host match patterns (e.g. `["*://x.com/*"]`).
-- **world** — `ISOLATED` (default) or `MAIN` (only if it must intercept page globals like `fetch`/`XMLHttpRequest`/`window.Worker`).
+- **world** — `ISOLATED` (default) or `MAIN` (only if it must reach what the isolated world can't: page globals to intercept, like `fetch`/`XMLHttpRequest`/`window.Worker`, or the page's own player API).
 - **runAt** — `document_idle` (default, DOM-ready work) or `document_start` (early interception, MAIN-world overrides).
 - **allFrames** — `true` only if it must run in iframes.
 - **title** / **description** — short French strings for the popup card.
@@ -39,7 +39,7 @@ Decide the entry file name: `content.js` for ISOLATED DOM modules, `main.js` for
 })();
 ```
 
-Keep the IIFE and the guard as its first two statements (why: see the double-load guard convention in `AGENTS.md`). MAIN-world interceptors follow the same pattern; see `modules/x-auto-sort/main.js`.
+Keep the IIFE and the guard as its first two statements (why: see the double-load guard convention in `AGENTS.md`). MAIN-world modules follow the same pattern; see `modules/youtube-best-quality/main.js`.
 
 ## Step 3 — Register in `background.js`
 
@@ -92,15 +92,11 @@ Add a row to the modules table and, if the README has a file tree, add the new `
 
 ## Step 7 — Manifest (only if required)
 
-Edit `manifest.json` only when the module needs something new: a `permission`, a `host_permissions` entry, or a `web_accessible_resources` entry (the latter only for MAIN-world scripts injected from a file, like twitch-nosub). Do NOT add a `content_scripts` entry — registration is dynamic.
+Edit `manifest.json` only when the module needs something new: a `permission`, a `host_permissions` entry, or a `web_accessible_resources` entry (the latter for any file the page itself loads: a MAIN-world script injected from a file, like twitch-nosub, or a font, like flag-emoji). Do NOT add a `content_scripts` entry — registration is dynamic.
 
-## Step 8 — Tell the user how to load it
+## Step 8 — Load and verify it
 
-Registrations use `persistAcrossSessions: true`, so a fresh `CONTENT_MODULES` entry registers on the next sync. Instruct the user to:
-
-1. Reload the extension at `chrome://extensions` (reload icon on the card).
-2. If the new module isn't active, toggle it off then on in the popup — that fires `storage.onChanged` → `syncRegistrations()`, guaranteeing registration.
-3. Reload a matching tab and check the Service Worker console for `[TRINITX] module enregistre: <id>`.
+Registrations use `persistAcrossSessions: true`, so a fresh `CONTENT_MODULES` entry registers on the next sync. Ask the user for one thing: reload the extension at `chrome://extensions` (reload icon on the card). Then verify the module yourself in the user's Chrome (claude-in-chrome, see `CLAUDE.md`; the tab must stay visible): reload a matching tab and check that the module does its job on the page. If it isn't active, have it toggled off then on in the popup: that fires `storage.onChanged` → `syncRegistrations()`, guaranteeing registration.
 
 ## Final check
 
