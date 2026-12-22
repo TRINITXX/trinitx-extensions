@@ -77,7 +77,6 @@
   // Pages de reponses et depliages du fil de l'auteur : bornes du trafic.
   const MAX_PAGES = 3;
   const MAX_THREAD_EXPANSIONS = 5;
-  const ARTICLE_MAX_CHARS = 20000;
 
   const TWEET_SELECTOR = 'article[data-testid="tweet"]';
   const CARET_SELECTOR = 'button[data-testid="caret"]';
@@ -307,9 +306,12 @@
     if (card) tweet.card = card;
     const art = r.article && r.article.article_results && r.article.article_results.result;
     if (art) {
+      // Texte entier, jamais coupe : la fin d'un long article compte autant que
+      // son debut (l'hote natif accepte 16 Mo).
       tweet.article = {
         title: art.title,
-        text: String(art.plain_text || art.preview_text || "").slice(0, ARTICLE_MAX_CHARS),
+        partial: art.plain_text ? undefined : "X n'a donne que l'apercu de l'article, pas son texte entier.",
+        text: String(art.plain_text || art.preview_text || ""),
       };
     }
     if (depth === 0 && r.quoted_status_result) {
