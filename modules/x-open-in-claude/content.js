@@ -378,7 +378,11 @@
         const mod = [...page.modules.values()].find(
           (m) => m.showMore && m.tweets.length && m.tweets[m.tweets.length - 1].rest_id === last.rest_id,
         );
-        if (!mod || expansions >= MAX_THREAD_EXPANSIONS) break;
+        if (!mod) break;
+        if (expansions >= MAX_THREAD_EXPANSIONS) {
+          missing.push("la suite du fil de l'auteur (fil tres long)");
+          break;
+        }
         expansions++;
         const before = mod.tweets.length;
         try {
@@ -434,7 +438,7 @@
       replies,
       repliesOrder: rank === "Likes" ? "les plus aimees d'abord (tri de x-auto-sort)" : "pertinence (tri par defaut de X)",
     };
-    if (missing.length) result.partial = `API de X en echec en cours de lecture, il manque ${missing.join(" et ")}.`;
+    if (missing.length) result.partial = `Lecture incomplete, il manque ${missing.join(" et ")}.`;
     return result;
   }
 
@@ -550,7 +554,7 @@
     }
     if (reply && reply.ok) {
       setState(btn, "done", "Envoyé : Claude répond dans Arkadia");
-      toast(data.partial ? "Envoyé à Claude (sans les réponses : API de X indisponible)" : "Envoyé à Claude, il répond dans Arkadia");
+      toast(data.partial ? "Envoyé à Claude, mais il manque une partie du contenu" : "Envoyé à Claude, il répond dans Arkadia");
     } else {
       const message = ERRORS[reply && reply.error] || "Échec de l'envoi : " + ((reply && reply.error) || "pas de réponse");
       setState(btn, "error", message);
