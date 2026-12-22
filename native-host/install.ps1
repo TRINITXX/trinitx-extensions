@@ -7,7 +7,8 @@
 # - pip-window.exe (com.trinitx.pip_window): moves the Twitch PiP window
 #   beyond Chrome's scripted size cap.
 # - arkadia-chat.exe (com.trinitx.arkadia_chat): opens a chat in Arkadia for
-#   the Claude button on a tweet (x-open-in-claude).
+#   the Claude button on a tweet (x-open-in-claude) and the Cockpit's
+#   « Envoyer le prompt à Claude » (cockpit-send-to-claude).
 #
 # The extension id of an unpacked extension comes from its folder path:
 # gmpddpmaibejcjaompcignfmodkloaop for this repo on Alexis' PC.
@@ -30,7 +31,7 @@ $hosts = @(
     source = "arkadia-chat.cs"
     exe = "arkadia-chat.exe"
     references = @("/r:System.Web.Extensions.dll")
-    description = "TRINITX: opens a chat in Arkadia for the Claude button on a tweet"
+    description = "TRINITX: opens a chat in Arkadia from a tweet or the Cockpit"
   }
 )
 

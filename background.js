@@ -45,6 +45,8 @@ const DEFAULT_MODULES = {
   areaScreenshot: true,
   // Bouton Claude sur chaque tweet : chat Arkadia qui juge le tweet : ON.
   xOpenInClaude: true,
+  // Bouton du Cockpit : envoie son prompt dans un chat Arkadia : ON.
+  cockpitSendToClaude: true,
 };
 
 // Modules a base de content scripts (enregistres seulement si actives).
@@ -136,6 +138,15 @@ const CONTENT_MODULES = {
     matches: ["*://x.com/*"],
     world: "ISOLATED",
     runAt: "document_idle",
+  },
+  // document_start : le bouton du Cockpit demande si l'extension est la des
+  // son premier affichage.
+  cockpitSendToClaude: {
+    id: "cockpit-send-to-claude",
+    js: ["modules/cockpit-send-to-claude/content.js"],
+    matches: ["https://dashboard.ariasolutions.fr/*"],
+    world: "ISOLATED",
+    runAt: "document_start",
   },
   xHideSponsored: {
     id: "x-hide-sponsored",
@@ -1126,18 +1137,48 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!/^\d{1,25}$/.test(String(msg.tweetId)) || !tweet) return { ok: false, error: "bad-request" };
     const handle = /^[A-Za-z0-9_]{1,15}$/.test(tweet.author && tweet.author.handle) ? tweet.author.handle : "inconnu";
     const url = `https://x.com/${handle === "inconnu" ? "i" : handle}/status/${msg.tweetId}`;
-    try {
-      const reply = await chrome.runtime.sendNativeMessage(ARKADIA_CHAT_HOST, {
-        tweetId: String(msg.tweetId),
-        prompt: tweetPrompt(handle, url),
-        data: JSON.stringify(data, null, 2),
-      });
-      if (reply && reply.ok) flashBadge("✓", "#33aa33");
-      return reply || { ok: false, error: "pas de réponse" };
-    } catch (e) {
-      console.warn(TAG, "programme Windows arkadia-chat indisponible :", e.message);
-      return { ok: false, error: /not found|not registered|Specified native messaging host/i.test(e.message) ? "no-host" : e.message };
-    }
+    return sendToArkadia({
+      tweetId: String(msg.tweetId),
+      prompt: tweetPrompt(handle, url),
+      data: JSON.stringify(data, null, 2),
+    });
+  })()
+    .then(sendResponse)
+    .catch((e) => sendResponse({ ok: false, error: e.message }));
+  return true; // reponse asynchrone
+});
+
+// Une demande au programme Windows arkadia-chat : sa reponse { ok, error }.
+async function sendToArkadia(request) {
+  try {
+    const reply = await chrome.runtime.sendNativeMessage(ARKADIA_CHAT_HOST, request);
+    if (reply && reply.ok) flashBadge("✓", "#33aa33");
+    return reply || { ok: false, error: "pas de réponse" };
+  } catch (e) {
+    console.warn(TAG, "programme Windows arkadia-chat indisponible :", e.message);
+    return { ok: false, error: /not found|not registered|Specified native messaging host/i.test(e.message) ? "no-host" : e.message };
+  }
+}
+
+// ===========================================================================
+// MODULE Cockpit — Envoyer a Claude (bouton de l'accueil du Cockpit)
+// ===========================================================================
+// Ici le prompt vient de la page : le Cockpit l'ecrit, il n'est joignable que
+// par le tailnet d'Alexis, et le content script exige un vrai clic. Le projet
+// Arkadia est fixe par le programme Windows, jamais par la page.
+const COCKPIT_ORIGIN = "https://dashboard.ariasolutions.fr";
+// Au-dela, Arkadia refuse le fichier (MAX_PROMPT_BYTES, external_action.rs).
+const ARKADIA_MAX_PROMPT_BYTES = 256 * 1024;
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || msg.type !== "cockpit-send-to-claude") return;
+  if (!sender.tab || sender.origin !== COCKPIT_ORIGIN) return;
+  (async () => {
+    const mods = await getModules();
+    if (!(await isMasterEnabled()) || !mods.cockpitSendToClaude) return { ok: false, error: "module coupé" };
+    if (typeof msg.prompt !== "string" || !msg.prompt.trim()) return { ok: false, error: "bad-request" };
+    if (new TextEncoder().encode(msg.prompt).length > ARKADIA_MAX_PROMPT_BYTES) return { ok: false, error: "too-long" };
+    return sendToArkadia({ project: "cockpit", prompt: msg.prompt });
   })()
     .then(sendResponse)
     .catch((e) => sendResponse({ ok: false, error: e.message }));
@@ -2343,6 +2384,11 @@ chrome.runtime.onInstalled.addListener(async () => {
     // Sans lui, un onglet deja ouvert attendrait les 2 s de Chrome jusqu'a
     // son prochain chargement. Le script remplace une copie orpheline.
     injectIntoOpenTabs("twitchYieldAudio");
+  }
+  // Un Cockpit deja ouvert garde son bouton d'envoi apres un rechargement de
+  // l'extension : le script remplace la copie orpheline.
+  if ((await isMasterEnabled()) && (await getModules()).cockpitSendToClaude) {
+    injectIntoOpenTabs("cockpitSendToClaude");
   }
   lockOpenXTabs();
 });

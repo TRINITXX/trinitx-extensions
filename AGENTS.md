@@ -9,7 +9,7 @@ A **single Chrome MV3 extension** ("TRINITX Extensions perso") made of several *
 ## Commands
 
 - **No build, no install, no tests, no lint/format tooling** — there is no `package.json`.
-- One exception: `native-host/install.ps1` compiles (Windows' own C# compiler) and registers (HKCU) two native messaging hosts: `pip-window.exe`, the PiP pin button's way past Chrome's 25 % scripted cap (fallback `chrome.windows`), and `arkadia-chat.exe`, which opens the Arkadia chat of `x-open-in-claude` (`arkadia.exe --chat-add`).
+- One exception: `native-host/install.ps1` compiles (Windows' own C# compiler) and registers (HKCU) two native messaging hosts: `pip-window.exe`, the PiP pin button's way past Chrome's 25 % scripted cap (fallback `chrome.windows`), and `arkadia-chat.exe`, which opens the Arkadia chat of `x-open-in-claude` and `cockpit-send-to-claude` (`arkadia.exe --chat-add`).
 - Two scripts besides `install.ps1`: `node generate-icons.js` regenerates `icons/icon{16,48,128}.png` (dependency-free, uses only `fs`/`zlib`); run it only when the icon needs to change. `tools/transcribe-video.py` transcribes a tweet's videos for the chat that `x-open-in-claude` opens; the prompt in `background.js` calls it, so keep its path and arguments in sync with that prompt.
 - **Load / reload the extension**: `chrome://extensions` → enable Developer mode → "Load unpacked" → select the repo root. After editing `background.js`, `manifest.json` or a content script under `modules/`, click the reload icon on the extension card; for a content script, also reload the matching tab. An edit to `popup.*` alone needs no reload.
 - **Debug**: open the Service Worker console from the extension card; logs are prefixed `[TRINITX]` (background) or `[ModuleName]` (content scripts).
@@ -25,7 +25,7 @@ Content-script modules are **registered dynamically at runtime**, NOT declared i
 - Toggling a module OFF unregisters it but **already-injected tabs keep running until reloaded**.
 - `DEFAULT_MODULES` is duplicated in both `background.js` and `popup.js` — keep the two copies in sync.
 
-Several modules do work outside content scripts. `twitchSoloAudio` lives entirely in `background.js`, with no `CONTENT_MODULES` entry. `xMuteSelection`, `xLockZoom`, `xLayoutRefresh`, `xOpenInClaude` and `twitchYieldAudio` pair a content script with a section of `background.js`.
+Several modules do work outside content scripts. `twitchSoloAudio` lives entirely in `background.js`, with no `CONTENT_MODULES` entry. `xMuteSelection`, `xLockZoom`, `xLayoutRefresh`, `xOpenInClaude`, `cockpitSendToClaude` and `twitchYieldAudio` pair a content script with a section of `background.js`.
 
 Two more cases: **PiP hotkey + mute** (`background.js`, via `chrome.commands` + `chrome.debugger`; its `pip` entry in `CONTENT_MODULES` also loads the PiP window code on twitch.tv) and **Reload tabs** (popup button → `reload-tabs` runtime message handled in `background.js`).
 
@@ -52,5 +52,6 @@ The touch-points it covers: new `modules/<name>/content.js`, `CONTENT_MODULES` +
 - **`modules/twitch-nosub/`** is vendored from `besuper/TwitchNoSub` (Apache-2.0) — keep its `LICENSE`. Its `app.js` loads a patch from a CDN at runtime (remote code, upstream-controlled). The module runs at `document_start`, so a tab reload is required after enabling.
 - **`x-quick-block`** calls X's internal block API with a hardcoded public bearer token + the `ct0` CSRF cookie. The same bearer is hardcoded in `modules/x-quick-block/content.js`, `modules/x-hide-by-country/content.js` and `modules/x-open-in-claude/content.js`: if X rotates it, update all three.
 - **Context menus**: `syncContextMenus()` in `background.js` calls `contextMenus.removeAll()` and recreates EVERY menu of the extension. A new menu goes there, never in its own sync function, or the two will erase each other.
+- **`cockpit-send-to-claude`**: its page events are a contract with the Cockpit repo (`app/lib/cockpit/arkadia-bridge.ts`): change both together.
 - **`area-screenshot`**: read `docs/area-screenshot.md` before changing the zone capture (`modules/area-screenshot/`, its injection or its delivery).
 - **`x-hide-by-country`**: read `docs/x-hide-by-country.md` before changing the module, its country list or its popup settings.

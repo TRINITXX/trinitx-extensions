@@ -1,8 +1,11 @@
 // Native messaging host of the TRINITX extension: opens a chat in Arkadia for
-// the x-open-in-claude module (the Claude button on a tweet).
+// the x-open-in-claude module (the Claude button on a tweet) and the
+// cockpit-send-to-claude module (the prompt of the Cockpit's home).
 //
 // Protocol (Chrome native messaging): one request per launch, a 4-byte length
-// then UTF-8 JSON { "tweetId": "<digits>", "prompt": "<text>", "data": "<json
+// then UTF-8 JSON, one of two requests.
+//
+// A tweet: { "tweetId": "<digits>", "prompt": "<text>", "data": "<json
 // text>" }. The host writes data to %LOCALAPPDATA%\TRINITX\tweets\<tweetId>\
 // tweet.json, the prompt to prompt.txt next to it (placeholders {{DIR}}: that
 // folder, {{REPO}}: the extension's folder, {{DESKTOP}}: Windows' Desktop),
@@ -10,6 +13,11 @@
 // `--chat-add --path <Desktop>\Claude Desktop --prompt-file <prompt.txt>`:
 // Arkadia's single-instance plugin hands the action to the running window,
 // which opens the chat behind, in the Claude Desktop project.
+//
+// The Cockpit: { "project": "cockpit", "prompt": "<text>" }. The prompt goes
+// as is to %LOCALAPPDATA%\TRINITX\cockpit\<stamp>.txt, and the chat opens in
+// the Cockpit project.
+//
 // Replies { "ok": true } or { "ok": false, "error": "<code>" } with code
 // arkadia-off (no Arkadia running), bad-request, or a message.
 // Built and registered by install.ps1.
@@ -29,6 +37,8 @@ static class ArkadiaChatHost
     // A tweet's folder holds its downloaded videos (up to 2 GB each): kept a
     // week for a follow-up question in the chat, then removed.
     static readonly TimeSpan KeepTweetFolder = TimeSpan.FromDays(7);
+    // Arkadia reads the Cockpit's prompt after this process has exited.
+    static readonly TimeSpan KeepCockpitPrompt = TimeSpan.FromDays(1);
 
     static int Main()
     {
@@ -54,6 +64,7 @@ static class ArkadiaChatHost
         var serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         var message = serializer.DeserializeObject(request) as Dictionary<string, object>;
         if (message == null) return Error("bad-request");
+        if (message.ContainsKey("project")) return HandleCockpit(message);
         string tweetId = message.ContainsKey("tweetId") ? message["tweetId"] as string : null;
         string prompt = message.ContainsKey("prompt") ? message["prompt"] as string : null;
         string data = message.ContainsKey("data") ? message["data"] as string : null;
@@ -80,7 +91,34 @@ static class ArkadiaChatHost
             prompt.Replace("{{DIR}}", dir).Replace("{{REPO}}", repo).Replace("{{DESKTOP}}", desktop),
             utf8);
 
-        string project = Path.Combine(desktop, "Claude Desktop");
+        OpenChat(arkadia, Path.Combine(desktop, "Claude Desktop"), promptFile);
+        return "{\"ok\":true}";
+    }
+
+    // The project is a name checked here, never a path from the page.
+    static string HandleCockpit(Dictionary<string, object> message)
+    {
+        string prompt = message.ContainsKey("prompt") ? message["prompt"] as string : null;
+        if (message["project"] as string != "cockpit" || string.IsNullOrWhiteSpace(prompt)) return Error("bad-request");
+
+        string arkadia = FindArkadia();
+        if (arkadia == null) return Error("arkadia-off");
+
+        string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string dir = Path.Combine(local, "TRINITX", "cockpit");
+        Directory.CreateDirectory(dir);
+        PruneCockpitPrompts(dir);
+        // One file per click: a second one never rewrites a prompt not read yet.
+        string promptFile = Path.Combine(dir, DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fffffff") + ".txt");
+        File.WriteAllText(promptFile, prompt, new UTF8Encoding(false));
+
+        string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+        OpenChat(arkadia, Path.Combine(desktop, "Claude Desktop", "Cockpit"), promptFile);
+        return "{\"ok\":true}";
+    }
+
+    static void OpenChat(string arkadia, string project, string promptFile)
+    {
         var start = new ProcessStartInfo(arkadia)
         {
             // Paths without quotes nor trailing backslash: plain quoting is enough.
@@ -89,7 +127,6 @@ static class ArkadiaChatHost
             CreateNoWindow = true,
         };
         using (Process.Start(start)) { }
-        return "{\"ok\":true}";
     }
 
     // The daily Arkadia (process "arkadia"). Arkadia Lab (its own checkout,
@@ -130,6 +167,23 @@ static class ArkadiaChatHost
             catch (Exception)
             {
                 // A file still open (a video being read): next time.
+            }
+        }
+    }
+
+    // Only the prompts this host wrote (named by their stamp).
+    static void PruneCockpitPrompts(string dir)
+    {
+        foreach (string file in Directory.GetFiles(dir, "*.txt"))
+        {
+            if (!Regex.IsMatch(Path.GetFileName(file), "^[0-9]{8}-[0-9]{6}-[0-9]{7}\\.txt$")) continue;
+            try
+            {
+                if (DateTime.UtcNow - File.GetLastWriteTimeUtc(file) > KeepCockpitPrompt) File.Delete(file);
+            }
+            catch (Exception)
+            {
+                // Still open: next time.
             }
         }
     }
